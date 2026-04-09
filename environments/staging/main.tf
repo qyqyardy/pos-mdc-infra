@@ -89,20 +89,3 @@ module "vm_1" {
   }
 }
 
-# ==========================================
-# 3. IMPORT BLOCKS (Buat narik data dari GCP ke lokal)
-# ==========================================
-import {
-  id = "projects/${var.project_id}/locations/${var.region}/services/mdc-qios-fe-prod"
-  to = module.cloudrun_1.google_cloud_run_v2_service.this
-}
-
-import {
-  id = "projects/${var.project_id}/locations/${var.region}/services/pos-os-prod"
-  to = module.cloudrun_2.google_cloud_run_v2_service.this
-}
-
-import {
-  id = "projects/${var.project_id}/zones/${var.zone}/instances/vm-pos-mdc"
-  to = module.vm_1.google_compute_instance.this
-}

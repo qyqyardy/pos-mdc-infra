@@ -1,11 +1,14 @@
-output "frontend_url" {
-  value = module.cloudrun_1.service_uri
+output "qios_frontend_url" {
+  description = "URL buat Cloud Run Frontend"
+  value       = module.cloudrun_1.service_uri
 }
 
-output "backend_url" {
-  value = module.cloudrun_2.service_uri
+output "pos_os_backend_url" {
+  description = "URL buat Cloud Run Backend (Directus)"
+  value       = module.cloudrun_2.service_uri
 }
 
 output "vm_internal_ip" {
-  value = module.vm_1.instance_ip
+  description = "IP Internal VM pos-mdc"
+  value       = module.vm_1.instance_ip
 }
