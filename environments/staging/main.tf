@@ -85,6 +85,7 @@ module "vm_1" {
   
   metadata = {
     "enable-osconfig" = "TRUE"
+    "managed-by"      = "terraform"
   }
 }
 
