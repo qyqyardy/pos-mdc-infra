@@ -23,7 +23,7 @@ resource "google_cloud_run_v2_service" "this" {
         startup_cpu_boost = true
       }
 
-      # Looping otomatis buat semua Environment Variables lu
+
       dynamic "env" {
         for_each = var.envs
         content {
@@ -33,7 +33,7 @@ resource "google_cloud_run_v2_service" "this" {
       }
     }
 
-    # Cuma dibikin kalo Cloud Run-nya butuh konek ke VPC (kayak pos-os-prod)
+
     dynamic "vpc_access" {
       for_each = var.vpc_network != null ? [1] : []
       content {
@@ -45,5 +45,10 @@ resource "google_cloud_run_v2_service" "this" {
         }
       }
     }
+  }
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image
+    ]
   }
 }
