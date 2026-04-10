@@ -76,6 +76,21 @@ module "vm_staging" {
   subnetwork = "main-subnet"
 }
 
+resource "google_compute_firewall" "allow_iap_ssh" {
+  name    = "allow-ssh-from-iap"
+  network = "main-vpc" 
+  project = var.project_id
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+
+  # IP Range khusus milik Google IAP Proxy
+  source_ranges = ["35.235.240.0/20"]
+  target_tags   = ["staging-env"] 
+}
+
 resource "null_resource" "run_ansible" {
   depends_on = [module.vm_staging, google_compute_router_nat.nat]
 
