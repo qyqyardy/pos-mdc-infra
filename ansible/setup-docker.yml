@@ -1,40 +1,42 @@
 ---
-- name: Setup Docker & Postgres di VM Staging
+- name: Setup Docker & Postgres (Official Method)
   hosts: all
   become: true
   vars:
-    db_user: "mganik_directus_db"
+    db_name: "mganik_directus_db"
+    db_user: "mganik_directus_usr"
     db_password: "jnzndSMYdPFWLQEJu4Uwp3np"
-    db_name: "mganik_directus_usr"
     pg_data_path: "/opt/data/pg_data"
 
   tasks:
-    - name: Update apt cache
+    - name: 1. Update & Install base packages
       ansible.builtin.apt:
+        name: [ca-certificates, curl, gnupg]
+        state: present
         update_cache: true
-        cache_valid_time: 3600
 
-    - name: Install dependencies bawaan
-      ansible.builtin.apt:
-        name:
-          - apt-transport-https
-          - ca-certificates
-          - curl
-          - gnupg
-          - lsb-release
-        state: present
+    - name: 2. Bikin folder keyring (Official Docker way)
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
 
-    - name: Tambahin Docker GPG key
-      ansible.builtin.apt_key:
+    - name: 3. Download Docker GPG key
+      ansible.builtin.get_url:
         url: https://download.docker.com/linux/debian/gpg
-        state: present
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "a+r"
 
-    - name: Tambahin Docker Repository
+    - name: 4. Tambahin Docker Repository (pake signed-by)
       ansible.builtin.apt_repository:
-        repo: deb [arch=amd64] https://download.docker.com/linux/debian bullseye stable
+        repo: >
+          deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/debian
+          {{ ansible_distribution_release }} stable
         state: present
+        filename: docker
 
-    - name: Install Docker dan Docker Compose Plugin
+    - name: 5. Install Docker Engine & Compose
       ansible.builtin.apt:
         name:
           - docker-ce
@@ -44,28 +46,22 @@
         state: present
         update_cache: true
 
-    - name: Pastiin service Docker jalan dan auto-start
-      ansible.builtin.systemd:
-        name: docker
-        state: started
-        enabled: true
-
-    - name: Masukin user ubuntu ke group docker
+    - name: 6. Masukin user ke group docker & restart connection
       ansible.builtin.user:
         name: ubuntu
         groups: docker
         append: true
 
-    - name: Reset koneksi ssh biar group baru kerasa efeknya
+    - name: 7. Reset koneksi buat refresh group
       ansible.builtin.meta: reset_connection
 
-    - name: Bikin folder data untuk Postgres
+    - name: 8. Setup Postgres Directory
       ansible.builtin.file:
         path: "{{ pg_data_path }}"
         state: directory
         mode: "0777"
 
-    - name: Generate file docker-compose.yml
+    - name: 9. Generate docker-compose.yml
       ansible.builtin.copy:
         dest: /home/ubuntu/docker-compose.yml
         content: |
@@ -85,7 +81,7 @@
         owner: ubuntu
         group: ubuntu
 
-    - name: Jalankan Docker Compose (Postgres)
+    - name: 10. Start Postgres
       ansible.builtin.shell: docker compose up -d
       args:
         chdir: /home/ubuntu/
