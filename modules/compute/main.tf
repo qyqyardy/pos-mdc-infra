@@ -3,8 +3,9 @@ resource "google_compute_instance" "this" {
   machine_type = var.machine_type
   zone         = var.zone
   project      = var.project_id
-  tags         = var.tags
-  metadata     = var.metadata
+  tags              = var.tags
+  metadata          = var.metadata
+  resource_policies = var.resource_policies
 
   boot_disk {
     initialize_params {
@@ -13,7 +14,8 @@ resource "google_compute_instance" "this" {
   }
 
   network_interface {
-    network = "default"
+    network    = var.network
+    subnetwork = var.subnetwork
   }
 
   dynamic "service_account" {
@@ -24,7 +26,7 @@ resource "google_compute_instance" "this" {
     }
   }
 
-  # Ignore perubahan ssh-keys biar gak plan diff terus tiap ada yang SSH
+
   lifecycle {
     ignore_changes = [metadata["ssh-keys"]]
   }

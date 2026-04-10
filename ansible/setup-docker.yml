@@ -1,0 +1,91 @@
+---
+- name: Setup Docker & Postgres di VM Staging
+  hosts: all
+  become: true
+  vars:
+    db_user: "mganik_directus_db"
+    db_password: "jnzndSMYdPFWLQEJu4Uwp3np"
+    db_name: "mganik_directus_usr"
+    pg_data_path: "/opt/data/pg_data"
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install dependencies bawaan
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+        state: present
+
+    - name: Tambahin Docker GPG key
+      ansible.builtin.apt_key:
+        url: https://download.docker.com/linux/debian/gpg
+        state: present
+
+    - name: Tambahin Docker Repository
+      ansible.builtin.apt_repository:
+        repo: deb [arch=amd64] https://download.docker.com/linux/debian bullseye stable
+        state: present
+
+    - name: Install Docker dan Docker Compose Plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Pastiin service Docker jalan dan auto-start
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Masukin user ubuntu ke group docker
+      ansible.builtin.user:
+        name: ubuntu
+        groups: docker
+        append: true
+
+    - name: Reset koneksi ssh biar group baru kerasa efeknya
+      ansible.builtin.meta: reset_connection
+
+    - name: Bikin folder data untuk Postgres
+      ansible.builtin.file:
+        path: "{{ pg_data_path }}"
+        state: directory
+        mode: "0777"
+
+    - name: Generate file docker-compose.yml
+      ansible.builtin.copy:
+        dest: /home/ubuntu/docker-compose.yml
+        content: |
+          services:
+            db:
+              image: postgres:15-alpine
+              container_name: postgres_staging
+              restart: always
+              environment:
+                POSTGRES_USER: {{ db_user }}
+                POSTGRES_PASSWORD: {{ db_password }}
+                POSTGRES_DB: {{ db_name }}
+              volumes:
+                - {{ pg_data_path }}:/var/lib/postgresql/data
+              ports:
+                - "5432:5432"
+        owner: ubuntu
+        group: ubuntu
+
+    - name: Jalankan Docker Compose (Postgres)
+      ansible.builtin.shell: docker compose up -d
+      args:
+        chdir: /home/ubuntu/

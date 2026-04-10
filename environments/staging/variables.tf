@@ -18,7 +18,7 @@ variable "zone" {
 variable "allowed_github_repos" {
   description = "Daftar repo GitHub yang diizinkan deploy lewat WIF"
   type        = list(string)
-  default     = [
+  default = [
     "northstar-app/mdc-kiosk-fe"
   ]
 }

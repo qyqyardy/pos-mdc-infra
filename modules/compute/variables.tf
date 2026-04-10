@@ -32,3 +32,21 @@ variable "service_account_email" {
   type    = string
   default = null
 }
+
+variable "resource_policies" {
+  description = "List of resource policies to attach to the instance"
+  type        = list(string)
+  default     = []
+}
+
+variable "network" {
+  description = "Nama VPC Network"
+  type        = string
+  default     = "default"
+}
+
+variable "subnetwork" {
+  description = "Nama Subnet"
+  type        = string
+  default     = "default"
+}
