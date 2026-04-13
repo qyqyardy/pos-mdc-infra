@@ -9,6 +9,10 @@
     pg_data_path: "/opt/data/pg_data"
 
   tasks:
+    - name: 0. Hapus repo Docker lama yang bikin error (Bypass APT)
+      ansible.builtin.shell: rm -f /etc/apt/sources.list.d/*docker*.list
+      ignore_errors: true
+
     - name: 1. Update & Install base packages
       ansible.builtin.apt:
         name: [ca-certificates, curl, gnupg]
@@ -26,6 +30,10 @@
         url: https://download.docker.com/linux/debian/gpg
         dest: /etc/apt/keyrings/docker.asc
         mode: "a+r"
+
+    - name: 3.5. Hapus sisa repo Docker lama biar gak bentrok
+      ansible.builtin.shell: rm -f /etc/apt/sources.list.d/*docker*.list
+      ignore_errors: true
 
     - name: 4. Tambahin Docker Repository (pake signed-by)
       ansible.builtin.apt_repository:
@@ -67,7 +75,7 @@
         content: |
           services:
             db:
-              image: postgres:15-alpine
+              image: postgres:17-alpine
               container_name: postgres_staging
               restart: always
               environment:
@@ -80,8 +88,45 @@
                 - "5432:5432"
         owner: ubuntu
         group: ubuntu
+        mode: "0644"
 
     - name: 10. Start Postgres
-      ansible.builtin.shell: docker compose up -d
+      ansible.builtin.command: docker compose up -d
       args:
         chdir: /home/ubuntu/
+
+    - name: 11. Cek apakah DB sudah pernah di-restore sebelumnya
+      ansible.builtin.stat:
+        path: /home/ubuntu/.db_restored
+      register: db_restored_flag
+
+    - name: 12. Copy file dump dari lokal ke VM
+      ansible.builtin.copy:
+        src: ./dump-mganik_directus_db.sql
+        dest: /home/ubuntu/dump.sql
+        mode: "0644"
+      when: not db_restored_flag.stat.exists
+
+    - name: 13. Tunggu Postgres siap nerima koneksi (biar gak error pas restore)
+      ansible.builtin.command: docker exec postgres_staging pg_isready -U {{ db_user }}
+      register: pg_ready
+      until: pg_ready.rc == 0
+      retries: 15
+      delay: 3
+      when: not db_restored_flag.stat.exists
+
+    - name: 14. Eksekusi Restore Database ke dalam container
+      ansible.builtin.shell: docker exec -i postgres_staging pg_restore -U {{ db_user }} -d {{ db_name }} -1 -O -x < /home/ubuntu/dump.sql
+      when: not db_restored_flag.stat.exists
+
+    - name: 15. Buat penanda (.db_restored) biar besok gak ke-restore ulang
+      ansible.builtin.file:
+        path: /home/ubuntu/.db_restored
+        state: touch
+      when: not db_restored_flag.stat.exists
+
+    - name: 16. Bersihkan file dump dari VM (Hemat storage)
+      ansible.builtin.file:
+        path: /home/ubuntu/dump.sql
+        state: absent
+      when: not db_restored_flag.stat.exists
