@@ -1,0 +1,44 @@
+resource "google_artifact_registry_repository" "frontend_repo" {
+  location      = "asia-southeast2"
+  repository_id = "mdc-qios-fe-stg"
+  description   = "Docker repository for MDC Qios Frontend Staging"
+  format        = "DOCKER"
+  project       = var.project_id
+}
+
+resource "google_cloud_run_v2_service" "frontend" {
+  name     = "mdc-qios-fe-stg"
+  location = "asia-southeast2"
+  project  = var.project_id
+
+  template {
+    service_account = google_service_account.vm_staging_sa.email
+
+    containers {
+      image = "us-docker.pkg.dev/cloudrun/container/hello" 
+
+      ports {
+        container_port = 3000
+      }
+
+      resources {
+        limits = {
+          cpu    = "1000m"
+          memory = "1Gi"
+        }
+      }
+    }
+  }
+}
+
+resource "google_cloud_run_service_iam_member" "frontend_public" {
+  location = google_cloud_run_v2_service.frontend.location
+  project  = google_cloud_run_v2_service.frontend.project
+  service  = google_cloud_run_v2_service.frontend.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+output "frontend_staging_url" {
+  value = google_cloud_run_v2_service.frontend.uri
+}
