@@ -31,7 +31,7 @@ resource "google_compute_resource_policy" "staging_vm_schedule" {
 
   instance_schedule_policy {
     vm_start_schedule {
-      schedule = "0 10 * * *"
+      schedule = "0 9 * * *"
     }
     vm_stop_schedule {
       schedule = "0 18 * * *"
@@ -86,7 +86,6 @@ resource "google_compute_firewall" "allow_iap_ssh" {
     ports    = ["22"]
   }
 
-  # IP Range khusus milik Google IAP Proxy
   source_ranges = ["35.235.240.0/20"]
   target_tags   = ["staging-env"] 
 }
