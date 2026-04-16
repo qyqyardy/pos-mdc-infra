@@ -97,13 +97,16 @@ resource "null_resource" "run_ansible" {
     instance_name = "vm-pos-mdc-stg"
   }
   
-  provisioner "local-exec" {
+provisioner "local-exec" {
     command = <<EOT
-      echo "⏳ Nungguin VM booting dan NAT Ready (kira-kira 40 detik)..."
+      echo "⏳ Nungguin VM booting dan NAT Ready..."
       sleep 40
       
-      echo "🚀 Jalanin Ansible lewat terowongan IAP (ProxyCommand)..."
-      ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i "vm-pos-mdc-stg," -u ubuntu ../../ansible/setup-docker.yml
+      echo "🚀 Jalanin Ansible buat Docker & SSL..."
+      ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i "vm-pos-mdc-stg," -u ubuntu \
+        ../../ansible/setup-docker.yml \
+        ../../ansible/setup-ssl.yml \
+        --vault-password-file ../../ansible/.vault_pass.txt
     EOT
   }
 }

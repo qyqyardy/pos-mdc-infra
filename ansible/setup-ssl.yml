@@ -1,0 +1,77 @@
+---
+- name: Setup Otomasi SSL Let's Encrypt & GCP Load Balancer
+  hosts: all
+  become: yes
+  
+  vars_files:
+    - secrets.yml 
+    
+  vars:
+    domain_name: "api-stg.pos-mdc.com"
+    cert_name_prefix: "api-stg-pos-mdc"
+    email: "tech.support@mganikgroup.com"
+    gcp_project: "pos-mdc"
+    target_proxy: "directus-https-proxy-stg"
+
+  tasks:
+    - name: Install Certbot dan plugin DNS Cloudflare
+      apt:
+        name:
+          - certbot
+          - python3-certbot-dns-cloudflare
+        state: present
+        update_cache: yes
+
+    - name: Buat direktori Let's Encrypt (Jika belum ada)
+      file:
+        path: /etc/letsencrypt
+        state: directory
+        mode: '0755'
+
+    - name: Buat file kredensial Cloudflare API
+      copy:
+        dest: /etc/letsencrypt/cloudflare.ini
+        content: "dns_cloudflare_api_token = {{ cloudflare_api_token }}\n"
+        mode: '0600'
+
+    - name: Buat script Deploy Hook untuk upload ke GCP
+      copy:
+        dest: /usr/local/bin/update-gcp-ssl.sh
+        mode: '0755'
+        content: |
+          #!/bin/bash
+          DATE=$(date +%Y%m%d-%H%M)
+          CERT_NAME="{{ cert_name_prefix }}-$DATE"
+
+          # Lokasi file default dari Certbot
+          PRIV_KEY="$RENEWED_LINEAGE/privkey.pem"
+          FULLCHAIN="$RENEWED_LINEAGE/fullchain.pem"
+
+          echo "Mengupload sertifikat baru $CERT_NAME ke GCP..."
+          gcloud compute ssl-certificates create $CERT_NAME \
+              --certificate=$FULLCHAIN \
+              --private-key=$PRIV_KEY \
+              --global \
+              --project={{ gcp_project }}
+
+          echo "Memasang sertifikat ke Load Balancer HTTPS Proxy..."
+          gcloud compute target-https-proxies update {{ target_proxy }} \
+              --ssl-certificates=$CERT_NAME \
+              --global \
+              --project={{ gcp_project }}
+
+    - name: Generate Sertifikat Awal & Pasang ke Load Balancer
+      command: >
+        certbot certonly
+        --dns-cloudflare
+        --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini
+        --dns-cloudflare-propagation-seconds 60
+        --email {{ email }}
+        --agree-tos
+        --no-eff-email
+        --cert-name {{ cert_name_prefix }}
+        -d {{ domain_name }}
+        --deploy-hook "/usr/local/bin/update-gcp-ssl.sh"
+        --non-interactive
+      args:
+        creates: "/etc/letsencrypt/live/{{ cert_name_prefix }}/fullchain.pem"
