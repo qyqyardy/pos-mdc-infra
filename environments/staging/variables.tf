@@ -22,3 +22,7 @@ variable "allowed_github_repos" {
     "northstar-app/mdc-kiosk-fe"
   ]
 }
+
+variable "directus_env_vars" {
+  type = map(string)
+}

@@ -1,3 +1,7 @@
+# =====================================================================
+# --- ARTIFACT REGISTRY ---
+# =====================================================================
+
 resource "google_artifact_registry_repository" "frontend_repo" {
   location      = "asia-southeast2"
   repository_id = "mdc-qios-fe-stg"
@@ -5,6 +9,10 @@ resource "google_artifact_registry_repository" "frontend_repo" {
   format        = "DOCKER"
   project       = var.project_id
 }
+
+# =====================================================================
+# --- CLOUD RUN SERVICE (FRONTEND) ---
+# =====================================================================
 
 resource "google_cloud_run_v2_service" "frontend" {
   name     = "mdc-qios-fe-stg"
@@ -15,6 +23,7 @@ resource "google_cloud_run_v2_service" "frontend" {
     service_account = google_service_account.vm_staging_sa.email
 
     containers {
+      # Default image hello-world, bakal diupdate via CI/CD Github Actions
       image = "us-docker.pkg.dev/cloudrun/container/hello" 
 
       ports {
@@ -41,6 +50,10 @@ resource "google_cloud_run_v2_service" "frontend" {
   }
 }
 
+# =====================================================================
+# --- IAM & OUTPUT ---
+# =====================================================================
+
 resource "google_cloud_run_service_iam_member" "frontend_public" {
   location = google_cloud_run_v2_service.frontend.location
   project  = google_cloud_run_v2_service.frontend.project
@@ -50,5 +63,6 @@ resource "google_cloud_run_service_iam_member" "frontend_public" {
 }
 
 output "frontend_staging_url" {
-  value = google_cloud_run_v2_service.frontend.uri
+  value       = google_cloud_run_v2_service.frontend.uri
+  description = "URL asli Cloud Run (tapi mending akses via Load Balancer)"
 }

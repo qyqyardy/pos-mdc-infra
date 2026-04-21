@@ -7,8 +7,8 @@
     - secrets.yml 
     
   vars:
-    domain_name: "api-stg.pos-mdc.com"
-    cert_name_prefix: "api-stg-pos-mdc"
+    domain_name: "pos-os-stg-v2.north-star.app,mdc-stg.north-star.app"
+    cert_name_prefix: "pos-os-multi-stg"
     email: "tech.support@mganikgroup.com"
     gcp_project: "pos-mdc"
     target_proxy: "directus-https-proxy-stg"
@@ -22,7 +22,7 @@
         state: present
         update_cache: yes
 
-    - name: Buat direktori Let's Encrypt (Jika belum ada)
+    - name: Buat direktori Let's Encrypt
       file:
         path: /etc/letsencrypt
         state: directory
@@ -34,44 +34,65 @@
         content: "dns_cloudflare_api_token = {{ cloudflare_api_token }}\n"
         mode: '0600'
 
-    - name: Buat script Deploy Hook untuk upload ke GCP
+    - name: Buat script Deploy Hook untuk upload ke GCP & GCS
       copy:
         dest: /usr/local/bin/update-gcp-ssl.sh
         mode: '0755'
         content: |
           #!/bin/bash
+          # Script ini dijalankan otomatis oleh Certbot saat renew atau dipanggil manual
+          
           DATE=$(date +%Y%m%d-%H%M)
           CERT_NAME="{{ cert_name_prefix }}-$DATE"
+          BUCKET_NAME="pos-mdc-certs-stg"
 
-          # Lokasi file default dari Certbot
-          PRIV_KEY="$RENEWED_LINEAGE/privkey.pem"
-          FULLCHAIN="$RENEWED_LINEAGE/fullchain.pem"
+          # Tentukan direktori live (menggunakan cert-name agar konsisten)
+          LIVE_DIR="/etc/letsencrypt/live/{{ cert_name_prefix }}"
+          PRIV_KEY="$LIVE_DIR/privkey.pem"
+          FULLCHAIN="$LIVE_DIR/fullchain.pem"
 
-          echo "Mengupload sertifikat baru $CERT_NAME ke GCP..."
+          echo "--------------------------------------------------"
+          echo "STARTING SSL UPDATE TO GCP: $DATE"
+          echo "--------------------------------------------------"
+
+          echo "1. Mengupload sertifikat ke GCS (Backup)..."
+          gsutil cp $FULLCHAIN gs://$BUCKET_NAME/multi-domain/fullchain.pem
+          gsutil cp $PRIV_KEY gs://$BUCKET_NAME/multi-domain/privkey.pem
+
+          echo "2. Mendaftarkan sertifikat baru ke GCP Certificate Manager..."
           gcloud compute ssl-certificates create $CERT_NAME \
               --certificate=$FULLCHAIN \
               --private-key=$PRIV_KEY \
               --global \
               --project={{ gcp_project }}
 
-          echo "Memasang sertifikat ke Load Balancer HTTPS Proxy..."
+          echo "3. Update Load Balancer untuk menggunakan sertifikat baru..."
           gcloud compute target-https-proxies update {{ target_proxy }} \
               --ssl-certificates=$CERT_NAME \
               --global \
               --project={{ gcp_project }}
+          
+          echo "DONE: SSL Target Proxy {{ target_proxy }} telah diupdate ke $CERT_NAME"
 
-    - name: Generate Sertifikat Awal & Pasang ke Load Balancer
-      command: >
-        certbot certonly
-        --dns-cloudflare
-        --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini
-        --dns-cloudflare-propagation-seconds 60
-        --email {{ email }}
-        --agree-tos
-        --no-eff-email
-        --cert-name {{ cert_name_prefix }}
-        -d {{ domain_name }}
-        --deploy-hook "/usr/local/bin/update-gcp-ssl.sh"
+    - name: Generate Sertifikat Awal & Force Upload ke GCP
+      shell: |
+        # Jalankan certbot dengan multiple -d flags
+        certbot certonly \
+        --dns-cloudflare \
+        --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
+        --dns-cloudflare-propagation-seconds 60 \
+        --email {{ email }} \
+        --agree-tos \
+        --no-eff-email \
+        --cert-name {{ cert_name_prefix }} \
+        {{ domain_name.split(',') | map('regex_replace', '^(.*)$', '-d \1') | join(' ') }} \
+        --deploy-hook "/usr/local/bin/update-gcp-ssl.sh" \
         --non-interactive
+
+        if [ ! -f /etc/letsencrypt/live/{{ cert_name_prefix }}/gcp_uploaded.txt ]; then
+           echo "First time installation detected, forcing upload to GCP LB..."
+           /usr/local/bin/update-gcp-ssl.sh
+           touch /etc/letsencrypt/live/{{ cert_name_prefix }}/gcp_uploaded.txt
+        fi
       args:
         creates: "/etc/letsencrypt/live/{{ cert_name_prefix }}/fullchain.pem"

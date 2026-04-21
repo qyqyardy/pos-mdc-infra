@@ -1,3 +1,7 @@
+# =====================================================================
+# --- BUCKET STORAGE UNTUK ASSETS DIRECTUS ---
+# =====================================================================
+
 resource "google_storage_bucket" "directus_storage" {
   name          = "directus-stg-pos"
   location      = "ASIA-SOUTHEAST2"
@@ -13,6 +17,10 @@ resource "google_storage_bucket_iam_member" "directus_bucket_access" {
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.vm_staging_sa.email}"
 }
+
+# =====================================================================
+# --- CLOUD RUN SERVICE (DIRECTUS) ---
+# =====================================================================
 
 resource "google_cloud_run_v2_service" "directus" {
   name     = "directus-staging"
@@ -31,7 +39,7 @@ resource "google_cloud_run_v2_service" "directus" {
     }
 
     containers {
-      image = "directus/directus:11.13.4"
+      image = "directus/directus:11.17.3"
 
       ports {
         container_port = 8055
@@ -45,108 +53,19 @@ resource "google_cloud_run_v2_service" "directus" {
         startup_cpu_boost = true
       }
 
-      # --- DATABASE CONFIG (Nembak ke VM Staging) ---
-      env {
-        name  = "DB_CLIENT"
-        value = "postgres"
-      }
-      env {
-        name  = "DB_HOST"
-        value = "10.0.0.2"
-      }
-      env {
-        name  = "DB_PORT"
-        value = "5432"
-      }
-      env {
-        name  = "DB_DATABASE"
-        value = "mganik_directus_db"
-      }
-      env {
-        name  = "DB_USER"
-        value = "mganik_directus_usr"
-      }
-      env {
-        name  = "DB_PASSWORD"
-        value = "jnzndSMYdPFWLQEJu4Uwp3np"
-      }
-      env {
-        name  = "DB_SSL"
-        value = "false"
-      }
-      env {
-        name  = "DB_SSL__REJECT_UNAUTHORIZED"
-        value = "false"
-      }
-      env {
-        name  = "DB_POOL_MAX"
-        value = "5"
+      # --- OTOMATIS GENERATE ENV DARI TFVARS ---
+      dynamic "env" {
+        for_each = var.directus_env_vars
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
-      # --- DIRECTUS AUTH SECRETS ---
-      env {
-        name  = "KEY"
-        value = "dG2SQZpRBdfqMLDBjJQZTMcByrgckQIp"
-      }
-      env {
-        name  = "SECRET"
-        value = "dG2SQZpRBdfqMLDBjJQZTMcByrgckQIp"
-      }
-      env {
-        name  = "ADMIN_EMAIL"
-        value = "tech.support@mganikgroup.com"
-      }
-      env {
-        name  = "ADMIN_PASSWORD"
-        value = "Mg@nik!234"
-      }
-      env {
-        name  = "ADMIN_TOKEN"
-        value = "mr4IEt3mCjvpbsb4uUTZpDHV95EBFS7DLk8YAFQBp2XSqcQLChcJ6sU44QJG75Jg"
-      }
-
-      # --- STORAGE CONFIG (GCS Otomatis) ---
-      env {
-        name  = "STORAGE_LOCATIONS"
-        value = "gcs"
-      }
-      env {
-        name  = "STORAGE_GCS_DRIVER"
-        value = "gcs"
-      }
+      # Khusus GCS Bucket dipisah karena butuh referensi resource name secara dinamis
       env {
         name  = "STORAGE_GCS_BUCKET"
         value = google_storage_bucket.directus_storage.name
-      }
-      env {
-        name  = "STORAGE_GCS_ROOT"
-        value = "cms/assets"
-      }
-
-      # --- ADDITIONAL SETTINGS ---
-      env {
-        name  = "ACCEPT_TERMS"
-        value = "true"
-      }
-      env {
-        name  = "CORS_ENABLED"
-        value = "true"
-      }
-      env {
-        name  = "CORS_ORIGIN"
-        value = "true"
-      }
-      env {
-        name  = "MARKETPLACE_TRUST"
-        value = "all"
-      }
-      env {
-        name  = "EXTENSIONS_LOCATION"
-        value = "gcs"
-      }
-      env {
-        name  = "PRESSURE_LIMITER_ENABLED"
-        value = "false"
       }
 
       startup_probe {
@@ -159,6 +78,7 @@ resource "google_cloud_run_v2_service" "directus" {
           port = 8055
         }
       }
+
       liveness_probe {
         initial_delay_seconds = 30
         timeout_seconds       = 5
@@ -171,6 +91,10 @@ resource "google_cloud_run_v2_service" "directus" {
       }
     }
   }
+
+  lifecycle {
+    ignore_changes = [template[0].containers[0].image]
+  }
 }
 
 resource "google_cloud_run_service_iam_member" "directus_public" {
@@ -181,76 +105,117 @@ resource "google_cloud_run_service_iam_member" "directus_public" {
   member   = "allUsers"
 }
 
-output "directus_url" {
-  description = "URL bawaan untuk mengakses Directus Staging"
-  value       = google_cloud_run_v2_service.directus.uri
-}
-
-output "directus_bucket_name" {
-  value       = google_storage_bucket.directus_storage.name
-}
-
 # =====================================================================
-# --- LOAD BALANCER & SSL CONFIGURATION ---
+# --- LOAD BALANCER COMPONENTS (SHARED FOR FE & API) ---
 # =====================================================================
 
-# 1. IP PUBLIC
+# 1. IP PUBLIC STATIS
 resource "google_compute_global_address" "directus_lb_ip" {
   name    = "directus-lb-ip-stg"
   project = var.project_id
 }
 
-# 2. SERVERLESS NEG
+# 2. SERVERLESS NEG (Directus)
 resource "google_compute_region_network_endpoint_group" "directus_neg" {
   name                  = "directus-neg-stg"
   network_endpoint_type = "SERVERLESS"
   region                = "asia-southeast2"
   project               = var.project_id
-
   cloud_run {
     service = google_cloud_run_v2_service.directus.name
   }
 }
 
-# 3. BACKEND SERVICE
+# 3. BACKEND SERVICE (Directus)
 resource "google_compute_backend_service" "directus_backend" {
   name                  = "directus-backend-stg"
   protocol              = "HTTP"
   port_name             = "http"
   load_balancing_scheme = "EXTERNAL"
   project               = var.project_id
-
   backend {
     group = google_compute_region_network_endpoint_group.directus_neg.id
   }
 }
 
-# 4. URL MAP UNTUK HTTPS (Routing Utama)
-resource "google_compute_url_map" "directus_url_map" {
-  name            = "directus-url-map-stg"
-  project         = var.project_id
-  default_service = google_compute_backend_service.directus_backend.id
-}
-
-# 5. GOOGLE MANAGED SSL CERTIFICATE
-resource "google_compute_managed_ssl_certificate" "directus_ssl" {
-  name    = "directus-ssl-stg"
-  project = var.project_id
-
-  managed {
-    domains = ["api-stg.pos-mdc.com"]
+# 4. SERVERLESS NEG (Frontend)
+resource "google_compute_region_network_endpoint_group" "frontend_neg" {
+  name                  = "frontend-neg-stg"
+  network_endpoint_type = "SERVERLESS"
+  region                = "asia-southeast2"
+  project               = var.project_id
+  cloud_run {
+    service = google_cloud_run_v2_service.frontend.name
   }
 }
 
-# 6. TARGET HTTPS PROXY (Untuk Port 443)
+# 5. BACKEND SERVICE (Frontend)
+resource "google_compute_backend_service" "frontend_backend" {
+  name                  = "frontend-backend-stg"
+  protocol              = "HTTP"
+  port_name             = "http"
+  load_balancing_scheme = "EXTERNAL"
+  project               = var.project_id
+  backend {
+    group = google_compute_region_network_endpoint_group.frontend_neg.id
+  }
+}
+
+# 6. URL MAP (Host-Based Routing)
+resource "google_compute_url_map" "directus_url_map" {
+  name            = "directus-url-map-stg"
+  project         = var.project_id
+  default_service = google_compute_backend_service.frontend_backend.id
+
+  # Trafik untuk Domain Directus
+  host_rule {
+    hosts        = ["pos-os-stg-v2.north-star.app"]
+    path_matcher = "directus-matcher"
+  }
+
+  # Trafik untuk Domain Frontend
+  host_rule {
+    hosts        = ["mdc-stg.north-star.app"]
+    path_matcher = "frontend-matcher"
+  }
+
+  path_matcher {
+    name            = "directus-matcher"
+    default_service = google_compute_backend_service.directus_backend.id
+  }
+
+  path_matcher {
+    name            = "frontend-matcher"
+    default_service = google_compute_backend_service.frontend_backend.id
+  }
+}
+
+# 7. DUMMY SSL (Untuk Pancingan LB)
+resource "google_compute_ssl_certificate" "directus_custom_ssl" {
+  name        = "directus-custom-ssl-stg-v2"
+  project     = var.project_id
+  description = "Sertifikat dummy, bakal ditimpa Ansible Let's Encrypt"
+  private_key = file("${path.module}/../../ansible/dummy.key")
+  certificate = file("${path.module}/../../ansible/dummy.crt")
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# 8. TARGET HTTPS PROXY
 resource "google_compute_target_https_proxy" "directus_https_proxy" {
   name             = "directus-https-proxy-stg"
   project          = var.project_id
   url_map          = google_compute_url_map.directus_url_map.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.directus_ssl.id]
+  ssl_certificates = [google_compute_ssl_certificate.directus_custom_ssl.id]
+
+  lifecycle {
+    ignore_changes = [ssl_certificates]
+  }
 }
 
-# 7. FORWARDING RULE HTTPS (Pintu Masuk Utama Port 443)
+# 9. FORWARDING RULE HTTPS (Port 443)
 resource "google_compute_global_forwarding_rule" "directus_https_rule" {
   name                  = "directus-https-rule-stg"
   project               = var.project_id
@@ -260,11 +225,7 @@ resource "google_compute_global_forwarding_rule" "directus_https_rule" {
   load_balancing_scheme = "EXTERNAL"
 }
 
-# =====================================================================
-# --- HTTP TO HTTPS REDIRECT CONFIGURATION ---
-# =====================================================================
-
-# 8. URL MAP UNTUK REDIRECT HTTP
+# 10. URL MAP REDIRECT HTTP TO HTTPS
 resource "google_compute_url_map" "http_redirect" {
   name    = "directus-http-redirect-stg"
   project = var.project_id
@@ -276,20 +237,19 @@ resource "google_compute_url_map" "http_redirect" {
   }
 }
 
-# 9. TARGET HTTP PROXY (Untuk Port 80)
+# 11. TARGET HTTP PROXY
 resource "google_compute_target_http_proxy" "http_proxy" {
   name    = "directus-http-proxy-stg"
   project = var.project_id
   url_map = google_compute_url_map.http_redirect.id
 }
 
-# 10. FORWARDING RULE HTTP (Pintu Masuk Port 80, diarahkan ke Redirect URL Map)
+# 12. FORWARDING RULE HTTP (Port 80)
 resource "google_compute_global_forwarding_rule" "http_rule" {
   name                  = "directus-http-rule-stg"
   project               = var.project_id
   target                = google_compute_target_http_proxy.http_proxy.id
   port_range            = "80"
-  # Menggunakan IP Public yang sama dengan HTTPS
   ip_address            = google_compute_global_address.directus_lb_ip.address
   load_balancing_scheme = "EXTERNAL"
 }
@@ -300,5 +260,13 @@ resource "google_compute_global_forwarding_rule" "http_rule" {
 
 output "directus_lb_public_ip" {
   value       = google_compute_global_address.directus_lb_ip.address
-  description = "Arahin A-Record domain staging (api-stg.pos-mdc.com) lu ke IP ini"
+  description = "A-Record Cloudflare untuk kedua domain harus nembak ke sini"
+}
+
+output "directus_url" {
+  value = google_cloud_run_v2_service.directus.uri
+}
+
+output "directus_bucket_name" {
+  value = google_storage_bucket.directus_storage.name
 }

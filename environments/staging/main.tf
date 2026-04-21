@@ -24,6 +24,12 @@ resource "google_project_iam_member" "compute_agent_schedule" {
   member  = "serviceAccount:service-${data.google_project.project.number}@compute-system.iam.gserviceaccount.com"
 }
 
+resource "google_project_iam_member" "vm_lb_admin" {
+  project = var.project_id
+  role    = "roles/compute.loadBalancerAdmin"
+  member  = "serviceAccount:${google_service_account.vm_staging_sa.email}"
+}
+
 resource "google_compute_resource_policy" "staging_vm_schedule" {
   name    = "staging-vm-schedule"
   region  = var.region
@@ -91,22 +97,50 @@ resource "google_compute_firewall" "allow_iap_ssh" {
 }
 
 resource "null_resource" "run_ansible" {
-  depends_on = [module.vm_staging, google_compute_router_nat.nat]
+  depends_on = [module.vm_staging, google_compute_router_nat.nat, google_project_iam_member.vm_lb_admin]
 
   triggers = {
     instance_name = "vm-pos-mdc-stg"
+    ssl_update    = "v4" 
   }
   
-provisioner "local-exec" {
-    command = <<EOT
-      echo "⏳ Nungguin VM booting dan NAT Ready..."
-      sleep 40
-      
-      echo "🚀 Jalanin Ansible buat Docker & SSL..."
-      ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i "vm-pos-mdc-stg," -u ubuntu \
-        ../../ansible/setup-docker.yml \
-        ../../ansible/setup-ssl.yml \
-        --vault-password-file ../../ansible/.vault_pass.txt
-    EOT
+  provisioner "local-exec" {
+      command = <<EOT
+        echo "⏳ Membuka IAP Tunnel di port 9999..."
+        # Gunakan --local-host-port sesuai saran error gcloud
+        gcloud compute start-iap-tunnel vm-pos-mdc-stg 22 \
+          --local-host-port=localhost:9999 \
+          --project=${var.project_id} \
+          --zone=${var.zone} &
+        TUNNEL_PID=$!
+        
+        echo "⏳ Menunggu tunnel siap..."
+        sleep 10
+        
+        echo "🚀 Menjalankan Ansible via Localhost:9999..."
+        ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook -i "localhost," -u ubuntu \
+          -e "ansible_port=9999" \
+          ../../ansible/setup-ssl.yml \
+          --vault-password-file ../../ansible/.vault_pass.txt
+        
+        echo "✅ Selesai, mematikan tunnel (PID: $TUNNEL_PID)..."
+        kill $TUNNEL_PID
+      EOT
   }
+}
+
+resource "google_storage_bucket" "cert_storage" {
+  name          = "pos-mdc-certs-stg"
+  location      = "ASIA-SOUTHEAST2"
+  project       = var.project_id
+  force_destroy = false
+
+  public_access_prevention    = "enforced"
+  uniform_bucket_level_access = true
+}
+
+resource "google_storage_bucket_iam_member" "vm_cert_storage_access" {
+  bucket = google_storage_bucket.cert_storage.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.vm_staging_sa.email}"
 }
