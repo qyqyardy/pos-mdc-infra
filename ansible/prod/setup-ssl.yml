@@ -1,0 +1,111 @@
+---
+- name: Setup Multi-Domain SSL Production (SAN)
+  hosts: all
+  become: yes
+  
+  vars_files:
+    - secrets.yml 
+
+  vars:
+    domain_list:
+      - "pos-os-v2.north-star.app"
+      - "mdc-green-lake-city-v2.north-star.app"
+      - "mdc-bintaro-v2.north-star.app"
+
+    cert_name_prefix: "pos-os-multi-prod"
+    email: "tech.support@mganikgroup.com"
+    gcp_project: "pos-mdc"
+    target_proxy: "shared-https-proxy"
+    prod_bucket: "pos-mdc-certs-prod"
+
+  tasks:
+    - name: Install Certbot dan plugin DNS Cloudflare
+      apt:
+        name:
+          - certbot
+          - python3-certbot-dns-cloudflare
+        state: present
+        update_cache: yes
+
+    - name: Buat direktori Let's Encrypt
+      file:
+        path: /etc/letsencrypt
+        state: directory
+        mode: '0755'
+
+    - name: Buat file kredensial Cloudflare
+      copy:
+        dest: /etc/letsencrypt/cloudflare.ini
+        content: "dns_cloudflare_api_token = {{ cloudflare_api_token }}\n"
+        mode: '0600'
+
+    - name: Buat Script Hook Production
+      copy:
+        dest: /usr/local/bin/update-prod-ssl.sh
+        mode: '0755'
+        content: |
+          #!/bin/bash
+          DATE=$(date +%Y%m%d-%H%M)
+          CERT_NAME="{{ cert_name_prefix }}-$DATE"
+          BUCKET_NAME="{{ prod_bucket }}"
+          LIVE_DIR="/etc/letsencrypt/live/{{ cert_name_prefix }}"
+          PRIV_KEY="$LIVE_DIR/privkey.pem"
+          FULLCHAIN="$LIVE_DIR/fullchain.pem"
+
+          echo "--------------------------------------------------"
+          echo "STARTING SSL UPDATE TO GCP (PRODUCTION): $DATE"
+          echo "--------------------------------------------------"
+
+          echo "1. Upload ke GCS Production..."
+          gsutil cp $FULLCHAIN gs://$BUCKET_NAME/production/fullchain.pem
+          gsutil cp $PRIV_KEY gs://$BUCKET_NAME/production/privkey.pem
+
+          echo "2. Daftarkan sertifikat baru ke GCP..."
+          gcloud compute ssl-certificates create $CERT_NAME \
+              --certificate=$FULLCHAIN \
+              --private-key=$PRIV_KEY \
+              --global \
+              --project={{ gcp_project }}
+
+          echo "3. Update Shared Load Balancer..."
+          # Ambil cert stg yang sedang aktif supaya tidak hilang
+          CURRENT_CERTS=$(gcloud compute target-https-proxies describe {{ target_proxy }} \
+              --global --project={{ gcp_project }} \
+              --format="value(sslCertificates)" | tr ';' ',')
+
+          STG_CERT=$(echo $CURRENT_CERTS | tr ',' '\n' | grep "stg" | tail -1)
+          if [ -n "$STG_CERT" ]; then
+            gcloud compute target-https-proxies update {{ target_proxy }} \
+                --ssl-certificates=$STG_CERT,$CERT_NAME \
+                --global \
+                --project={{ gcp_project }}
+          else
+            gcloud compute target-https-proxies update {{ target_proxy }} \
+                --ssl-certificates=$CERT_NAME \
+                --global \
+                --project={{ gcp_project }}
+          fi
+
+          echo "DONE: SSL production diupdate ke $CERT_NAME"
+          touch $LIVE_DIR/gcp_prod_uploaded.txt
+
+    - name: Generate Multi-Domain SSL (Certbot)
+      shell: |
+        certbot certonly \
+        --dns-cloudflare \
+        --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
+        --dns-cloudflare-propagation-seconds 60 \
+        --email {{ email }} \
+        --agree-tos \
+        --no-eff-email \
+        --cert-name {{ cert_name_prefix }} \
+        {{ domain_list | map('regex_replace', '^(.*)$', '-d \1') | join(' ') }} \
+        --deploy-hook "/usr/local/bin/update-prod-ssl.sh" \
+        --non-interactive
+
+        if [ ! -f /etc/letsencrypt/live/{{ cert_name_prefix }}/gcp_prod_uploaded.txt ]; then
+          echo "First time installation, forcing upload..."
+          /usr/local/bin/update-prod-ssl.sh
+        fi
+      args:
+        creates: "/etc/letsencrypt/live/{{ cert_name_prefix }}/fullchain.pem"

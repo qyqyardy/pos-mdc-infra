@@ -23,8 +23,7 @@ resource "google_cloud_run_v2_service" "frontend" {
     service_account = google_service_account.vm_staging_sa.email
 
     containers {
-      # Default image hello-world, bakal diupdate via CI/CD Github Actions
-      image = "us-docker.pkg.dev/cloudrun/container/hello" 
+      image = "us-docker.pkg.dev/cloudrun/container/hello"
 
       ports {
         container_port = 3000
@@ -50,10 +49,6 @@ resource "google_cloud_run_v2_service" "frontend" {
   }
 }
 
-# =====================================================================
-# --- IAM & OUTPUT ---
-# =====================================================================
-
 resource "google_cloud_run_service_iam_member" "frontend_public" {
   location = google_cloud_run_v2_service.frontend.location
   project  = google_cloud_run_v2_service.frontend.project
@@ -62,7 +57,38 @@ resource "google_cloud_run_service_iam_member" "frontend_public" {
   member   = "allUsers"
 }
 
+# =====================================================================
+# --- NEG & BACKEND SERVICE (dikonsumsi oleh shared LB) ---
+# =====================================================================
+
+resource "google_compute_region_network_endpoint_group" "frontend_neg" {
+  name                  = "frontend-neg-stg"
+  network_endpoint_type = "SERVERLESS"
+  region                = var.region
+  project               = var.project_id
+
+  cloud_run {
+    service = google_cloud_run_v2_service.frontend.name
+  }
+}
+
+resource "google_compute_backend_service" "frontend_backend" {
+  name                  = "frontend-backend-stg"
+  protocol              = "HTTP"
+  port_name             = "http"
+  load_balancing_scheme = "EXTERNAL"
+  project               = var.project_id
+
+  backend {
+    group = google_compute_region_network_endpoint_group.frontend_neg.id
+  }
+}
+
+# =====================================================================
+# --- OUTPUTS ---
+# =====================================================================
+
 output "frontend_staging_url" {
   value       = google_cloud_run_v2_service.frontend.uri
-  description = "URL asli Cloud Run (tapi mending akses via Load Balancer)"
+  description = "URL asli Cloud Run Frontend Staging"
 }

@@ -8,7 +8,7 @@ resource "google_compute_firewall" "allow_directus_to_db" {
     ports    = ["6432"]
   }
 
-  source_ranges = ["10.0.0.0/8"] 
+  source_ranges = ["10.0.0.0/8"]
   target_tags   = ["postgres-db"]
 }
 
@@ -24,7 +24,7 @@ resource "google_storage_bucket_iam_member" "directus_bucket_access_prod" {
 
 resource "google_cloud_run_v2_service" "directus_prod" {
   name     = "directus-production"
-  location = "asia-southeast2"
+  location = var.region
   project  = var.project_id
 
   template {
@@ -39,7 +39,7 @@ resource "google_cloud_run_v2_service" "directus_prod" {
     }
 
     containers {
-      image = "directus/directus:11.13.4"
+      image = var.directus_image
 
       ports {
         container_port = 8055
@@ -60,23 +60,23 @@ resource "google_cloud_run_v2_service" "directus_prod" {
       }
       env {
         name  = "DB_HOST"
-        value = "10.0.0.4"
+        value = var.directus_db_host
       }
       env {
         name  = "DB_PORT"
-        value = "6432"
+        value = var.directus_db_port
       }
       env {
         name  = "DB_DATABASE"
-        value = "mganik_directus_db"
+        value = var.directus_db_database
       }
       env {
         name  = "DB_USER"
-        value = "mganik_directus_usr"
+        value = var.directus_db_user
       }
       env {
         name  = "DB_PASSWORD"
-        value = "jnzndSMYdPFWLQEJu4Uwp3np"
+        value = var.directus_db_password
       }
       env {
         name  = "DB_SSL"
@@ -88,38 +88,38 @@ resource "google_cloud_run_v2_service" "directus_prod" {
       }
       env {
         name  = "DB_POOL_MAX"
-        value = "5"
+        value = var.directus_db_pool_max
       }
 
       # --- AUTH SECRETS & KEYS ---
       env {
         name  = "KEY"
-        value = "dG2SQZpRBdfqMLDBjJQZTMcByrgckQIp"
+        value = var.directus_key
       }
       env {
         name  = "SECRET"
-        value = "dG2SQZpRBdfqMLDBjJQZTMcByrgckQIp"
+        value = var.directus_secret
       }
       env {
         name  = "ADMIN_EMAIL"
-        value = "tech.support@mganikgroup.com"
+        value = var.directus_admin_email
       }
       env {
         name  = "ADMIN_PASSWORD"
-        value = "Mg@nik!234"
+        value = var.directus_admin_password
       }
       env {
         name  = "ADMIN_TOKEN"
-        value = "mr4IEt3mCjvpbsb4uUTZpDHV95EBFS7DLk8YAFQBp2XSqcQLChcJ6sU44QJG75Jg"
+        value = var.directus_admin_token
       }
 
       # --- URL CONFIG ---
       env {
         name  = "PUBLIC_URL"
-        value = "https://pos-os.north-star.app"
+        value = var.directus_public_url
       }
 
-      # --- STORAGE CONFIG (MENGGUNAKAN BUCKET STAGING) ---
+      # --- STORAGE CONFIG ---
       env {
         name  = "STORAGE_LOCATIONS"
         value = "gcs"
@@ -134,11 +134,11 @@ resource "google_cloud_run_v2_service" "directus_prod" {
       }
       env {
         name  = "STORAGE_GCS_ROOT"
-        value = "cms/assets" 
+        value = var.directus_storage_gcs_root
       }
       env {
         name  = "STORAGE_GCS_HEALTHCHECK_THRESHOLD"
-        value = "750"
+        value = var.directus_storage_gcs_healthcheck_threshold
       }
 
       # --- ADDITIONAL SETTINGS ---
@@ -178,6 +178,10 @@ resource "google_cloud_run_v2_service" "directus_prod" {
       }
     }
   }
+
+  lifecycle {
+    ignore_changes = [client, client_version]
+  }
 }
 
 resource "google_cloud_run_service_iam_member" "directus_public_prod" {
@@ -191,4 +195,31 @@ resource "google_cloud_run_service_iam_member" "directus_public_prod" {
 output "directus_prod_url" {
   description = "URL Production Directus"
   value       = google_cloud_run_v2_service.directus_prod.uri
+}
+
+# =====================================================================
+# --- NEG & BACKEND SERVICE (dikonsumsi oleh shared LB) ---
+# =====================================================================
+
+resource "google_compute_region_network_endpoint_group" "directus_neg_prod" {
+  name                  = "directus-neg-prod"
+  network_endpoint_type = "SERVERLESS"
+  region                = var.region
+  project               = var.project_id
+
+  cloud_run {
+    service = google_cloud_run_v2_service.directus_prod.name
+  }
+}
+
+resource "google_compute_backend_service" "directus_backend_prod" {
+  name                  = "directus-backend-prod"
+  protocol              = "HTTP"
+  port_name             = "http"
+  load_balancing_scheme = "EXTERNAL"
+  project               = var.project_id
+
+  backend {
+    group = google_compute_region_network_endpoint_group.directus_neg_prod.id
+  }
 }
